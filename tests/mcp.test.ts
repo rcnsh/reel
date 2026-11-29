@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -8,8 +8,8 @@ import { PNG } from 'pngjs';
 import { parseCommand } from '../cli/args';
 import { encodeOptsOf, formatOf, planOf } from '../cli/formats';
 import { cancelJob, listJobs } from '../cli/jobs';
-import { videoArgs } from '../cli/mcp';
-import { fixture, hasChrome, middleColor, OFF_FRAME, PROPS, reel, REEL, scratchCopy } from './helpers';
+import { assetsArgs, narrateArgs, videoArgs } from '../cli/mcp';
+import { fixture, hasChrome, middleColor, OFF_FRAME, PROPS, reel, REEL, removeTempDirs, scratchCopy, tempDir } from './helpers';
 
 const demo = scratchCopy('demo'), layers = scratchCopy('layers'), wide = fixture('offframe', OFF_FRAME), props = fixture('props', PROPS);
 let client: Client;
@@ -27,6 +27,7 @@ afterAll(async () => {
   try { for (const j of listJobs()) if (j.state === 'running' || j.state === 'queued') await cancelJob(j.job); } finally { if (was === undefined) delete process.env.REEL_EXPORTS_DIR; else process.env.REEL_EXPORTS_DIR = was; }
   rmSync(exportsDir, { recursive: true, force: true });
   for (const p of [demo, layers, wide, props]) { await reel(['daemon', 'stop', '--project', p.dir]); p.cleanup(); }
+  removeTempDirs();
 });
 
 type Block = { type: string; text?: string; data?: string; mimeType?: string };
@@ -91,6 +92,62 @@ test("video_start's options become reel video flags the CLI accepts; without out
     planOf(f, encodeOptsOf(v, f), 30);
   }
 });
+
+test('narrate and assets take a key_file as a --key-file path; assets names each of two', () => {
+  expect(narrateArgs({ voice: 'elevenlabs:v', key_file: 'k.txt' })).toEqual(['--voice', 'elevenlabs:v', '--key-file', path.resolve('k.txt')]);
+  expect(narrateArgs({ force: true })).toEqual(['--force']);
+  expect(assetsArgs({ key_file: '/a.key' })).toEqual(['--json', '--key-file', '/a.key']);
+  expect(assetsArgs({ list: true, key_file: { OPENAI_API_KEY: '/o', ELEVENLABS_API_KEY: '/e' } })).toEqual(['--json', '--list', '--key-file', 'OPENAI_API_KEY=/o', '--key-file', 'ELEVENLABS_API_KEY=/e']);
+});
+
+test('a key_file reaches the hosted provider for that call only, and the key never comes back in the result', async () => {
+  const dir = tempDir('reel-mcp-key-'), log = path.join(dir, 'fetch.log'), keyFile = path.join(dir, 'key.txt'), key = 'sk-test-0123456789abcdef';
+  writeFileSync(keyFile, `${key}\n`);
+  const p = fixture('mcp-key', {
+    'reel.config.ts': "import { defineVideo } from 'reel/config';\nexport default defineVideo({ narration: { voice: 'elevenlabs:test' }, timeline: () => [] });\n",
+    'narration.txt': '# a\nOne two.\n# b\nThree four.\n',
+    'assets.json': JSON.stringify({ assets: [{ id: 'ridge', kind: 'image', prompt: 'A misty ridge', size: [64, 32], out: 'assets/ridge.png' }] }),
+  });
+  const stubEnv: Record<string, string> = { ...env, BUN_OPTIONS: `--preload ${path.join(import.meta.dir, 'fixtures/fetch-stub.ts')}`, REEL_FETCH_STUB_LOG: log };
+  delete stubEnv.ELEVENLABS_API_KEY; delete stubEnv.OPENAI_API_KEY; delete stubEnv.FISH_API_KEY;
+  const c = new Client({ name: 'reel-test', version: '1.0.0' });
+  const connect = async (e: Record<string, string>) => { await c.connect(new StdioClientTransport({ command: 'bun', args: [REEL, 'mcp'], env: e, stderr: 'inherit' })); };
+  const text = async (name: string, args: Record<string, unknown>) => {
+    const r = await c.callTool({ name, arguments: args }, undefined, { timeout: 120_000 });
+    return { isError: !!r.isError, text: (r.content as Block[]).map((b) => b.text ?? '').join('\n') };
+  };
+  const calls = () => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l) as { url: string; key: string }) : []);
+  try {
+    await connect(stubEnv);
+    const without = await text('narrate', { project: p.dir });
+    expect(without.isError).toBe(true);
+    expect(without.text).toContain('ELEVENLABS_API_KEY is not set');
+    expect(calls()).toEqual([]);
+
+    const n = await text('narrate', { project: p.dir, key_file: keyFile });
+    expect(n.isError).toBe(false);
+    expect(n.text).toContain('2 of 2 plates voiced (elevenlabs:test)');
+    expect(calls().map((x) => x.key)).toEqual([key, key]);
+    expect(calls().every((x) => x.url.includes('api.elevenlabs.io'))).toBe(true);
+    expect(n.text).not.toContain(key);
+
+    const a = await text('assets', { project: p.dir, key_file: keyFile });
+    expect(a.isError).toBe(false);
+    expect(JSON.parse(a.text.slice(a.text.indexOf('\n') + 1)).assets[0].status).toBe('generated');
+    expect(calls().at(-1)).toEqual({ url: 'https://api.openai.com/v1/images/generations', key });
+    expect(a.text).not.toContain(key);
+    await c.close();
+
+    await connect({ ...stubEnv, REEL_FETCH_STUB_REJECT: '1' });
+    const echoed = await text('narrate', { project: p.dir, key_file: keyFile, force: true });
+    expect(echoed.isError).toBe(true);
+    expect(echoed.text).toContain('invalid api key: [key]');
+    expect(echoed.text).not.toContain(key);
+    const forced = await text('assets', { project: p.dir, key_file: keyFile, force: true });
+    expect(forced.text).toContain('[key]');
+    expect(forced.text).not.toContain(key);
+  } finally { await c.close(); p.cleanup(); }
+}, 120_000);
 
 test.skipIf(!hasChrome)('project_info', async () => {
   const r = await call('project_info', { project: layers.dir });

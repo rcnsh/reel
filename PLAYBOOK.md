@@ -57,7 +57,7 @@ Give the output folder if it matters.
 
 ### 6. Limits
 
-What the agent cannot find out by itself: the machine's memory and what else it is doing, whether renders may run now or must wait, which API keys are set and which providers are allowed, a deadline, and anything private that must not leave the machine. One export runs at a time on a machine; when several agents share it, tell them to pass `wait: true` to `video_start`, which queues the export instead of failing. Settings every export of a project needs (a `crf`, no sound) belong in its config's `export`, not in the brief.
+What the agent cannot find out by itself: the machine's memory and what else it is doing, whether renders may run now or must wait, which API keys are set (or which file holds one: `narrate` and `assets` take a `key_file` when the MCP server was started without the key) and which providers are allowed, a deadline, and anything private that must not leave the machine. One export runs at a time on a machine; when several agents share it, tell them to pass `wait: true` to `video_start`, which queues the export instead of failing. Settings every export of a project needs (a `crf`, no sound) belong in its config's `export`, not in the brief.
 
 ### 7. Done, and the report
 

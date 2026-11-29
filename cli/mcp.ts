@@ -12,6 +12,7 @@ import { type Op, type Req, type Result } from './ops';
 import { listed, notesPath, patchNote, readNotes } from './notes';
 import { downscale, encodePng, readPng } from './png';
 import { ENGINE, projectDir } from './server';
+import { readKey } from '../tools/http';
 
 const PREVIEW = 1280, MAX_IMAGES = 12;
 
@@ -69,6 +70,18 @@ export function videoArgs(a: Record<string, any>, proj: string): string[] {
   return args;
 }
 
+export function narrateArgs(a: Record<string, any>): string[] {
+  return [
+    ...(['voice', 'speed', 'lead', 'hold', 'tail'] as const).flatMap((k) => (a[k] !== undefined ? [`--${k}`, String(a[k])] : [])), ...(a.force ? ['--force'] : []),
+    ...(a.key_file ? ['--key-file', path.resolve(a.key_file)] : []),
+  ];
+}
+
+export function assetsArgs(a: Record<string, any>): string[] {
+  const keys = typeof a.key_file === 'string' ? [path.resolve(a.key_file)] : Object.entries((a.key_file ?? {}) as Record<string, string>).map(([k, f]) => `${k}=${path.resolve(f)}`);
+  return ['--json', ...(a.list ? ['--list'] : []), ...(a.force ? ['--force'] : []), ...keys.flatMap((k) => ['--key-file', k])];
+}
+
 function startVideo(a: Record<string, any>): JobView {
   const proj = projectDir(a.project);
   const out = a.out ? path.resolve(a.out) : '(the format\'s default under out/; the result names the file)';
@@ -76,11 +89,14 @@ function startVideo(a: Record<string, any>): JobView {
 }
 const jobOut = ({ started: _s, project: _p, ...v }: JobView) => v;
 
-async function tool(name: string, proj: string, args: string[]): Promise<ToolResult> {
+async function tool(name: string, proj: string, args: string[], secrets: string[] = []): Promise<ToolResult> {
   const r = await run(['bun', path.join(ENGINE, 'cli/reel.ts'), name, '--project', projectDir(proj), ...args], { quiet: true, nothrow: true });
   const out = r.text(), err = r.stderr, code = r.exitCode;
-  return { content: [text(`exit ${code}\n${(out + (err ? `\n${err}` : '')).trim().slice(-6000)}`)], isError: code !== 0 };
+  const body = secrets.reduce((s, k) => s.split(k).join('[key]'), (out + (err ? `\n${err}` : '')).trim());
+  return { content: [text(`exit ${code}\n${body.slice(-6000)}`)], isError: code !== 0 };
 }
+
+const keysOf = (f: unknown): string[] => (typeof f === 'string' ? [readKey(path.resolve(f))] : f ? Object.values(f as Record<string, string>).map((x) => readKey(path.resolve(x))) : []);
 
 export async function serveMcp() {
   const server = new McpServer({ name: 'reel', version: '1.0.0' }, {
@@ -215,15 +231,14 @@ export async function serveMcp() {
 
   server.registerTool('narrate', {
     title: 'Voice the narration',
-    description: "Voice the project's narration.txt (plates: '# name' headers and their lines) and time every word: writes audio/narration.flac, data/words.json and data/audio.json (one section per plate). Plates are cached as each is voiced, so after an edit, or a failure part-way, only changed or missing plates are voiced again. The voice comes from `narration` in reel.config.ts unless given: 'kokoro[:voice]' (local model, default kokoro:af_heart), 'say[:name]' (macOS scratch), 'elevenlabs:<voice-id>' or 'fish:<voice-id>' (hosted, only with ELEVENLABS_API_KEY / FISH_API_KEY set). The first local run downloads models (minutes).",
+    description: "Voice the project's narration.txt (plates: '# name' headers and their lines) and time every word: writes audio/narration.flac, data/words.json and data/audio.json (one section per plate). Plates are cached as each is voiced, so after an edit, or a failure part-way, only changed or missing plates are voiced again. The voice comes from `narration` in reel.config.ts unless given: 'kokoro[:voice]' (local model, default kokoro:af_heart), 'say[:name]' (macOS scratch), 'elevenlabs:<voice-id>' or 'fish:<voice-id>' (hosted, with ELEVENLABS_API_KEY / FISH_API_KEY in the server's environment or the key in a `key_file`). The first local run downloads models (minutes).",
     inputSchema: {
       project, voice: z.string().optional().describe("Voice, e.g. 'kokoro:bm_george', 'say:Daniel', 'elevenlabs:<voice-id>'."), speed: z.number().min(0.5).max(2).optional(),
       lead: z.number().min(0).optional().describe('Seconds before the first word (default 0.6).'), hold: z.number().min(0).optional().describe('Seconds at least between plates (default 0.85).'), tail: z.number().min(0).optional().describe('Seconds after the last word (default 1.6).'),
       force: z.boolean().optional().describe('Voice every plate again, ignoring the cache.'),
+      key_file: z.string().optional().describe("A file holding the hosted voice's API key, read for this call only, in place of the server's ELEVENLABS_API_KEY / FISH_API_KEY. The key is never returned or stored."),
     },
-  }, (a) => guard(() => tool('narrate', a.project, [
-    ...(['voice', 'speed', 'lead', 'hold', 'tail'] as const).flatMap((k) => (a[k] !== undefined ? [`--${k}`, String(a[k])] : [])), ...(a.force ? ['--force'] : []),
-  ])));
+  }, (a) => guard(() => tool('narrate', a.project, narrateArgs(a), keysOf(a.key_file))));
 
   server.registerTool('align_recording', {
     title: 'Align a recording',
@@ -255,9 +270,12 @@ export async function serveMcp() {
 
   server.registerTool('assets', {
     title: 'Generated assets',
-    description: "The images and sounds the project declares in assets.json ({ assets: [{ id, kind: 'image'|'sfx'|'music', prompt, size|duration, out }] }) and their state. Generates the missing ones when the provider's key is set (OPENAI_API_KEY for images, ELEVENLABS_API_KEY for sounds and music; only the prompt and size or duration are sent); otherwise returns each missing asset's prompt, size and path so a person can make it. isError while any is missing. Renders show a labelled placeholder for a missing image.",
-    inputSchema: { project, list: z.boolean().optional().describe('Only list, generate nothing.'), force: z.boolean().optional().describe('Generate the generated ones again.') },
-  }, (a) => guard(() => tool('assets', a.project, ['--json', ...(a.list ? ['--list'] : []), ...(a.force ? ['--force'] : [])])));
+    description: "The images and sounds the project declares in assets.json ({ assets: [{ id, kind: 'image'|'sfx'|'music', prompt, size|duration, out }] }) and their state. Generates the missing ones when the provider's key is set (OPENAI_API_KEY for images, ELEVENLABS_API_KEY for sounds and music, in the server's environment or read from `key_file` for this call; only the prompt and size or duration are sent); otherwise returns each missing asset's prompt, size and path so a person can make it. isError while any is missing. Renders show a labelled placeholder for a missing image.",
+    inputSchema: {
+      project, list: z.boolean().optional().describe('Only list, generate nothing.'), force: z.boolean().optional().describe('Generate the generated ones again.'),
+      key_file: z.union([z.string(), z.strictObject({ OPENAI_API_KEY: z.string().optional(), ELEVENLABS_API_KEY: z.string().optional() })]).optional().describe("A file holding the provider's API key, read for this call only, in place of the server's variable; when the assets to generate need both providers, { OPENAI_API_KEY: <file>, ELEVENLABS_API_KEY: <file> }. Keys are never returned or stored."),
+    },
+  }, (a) => guard(() => tool('assets', a.project, assetsArgs(a), keysOf(a.key_file))));
 
   server.registerTool('review_notes', {
     title: 'Review notes',

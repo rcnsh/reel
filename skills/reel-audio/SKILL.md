@@ -11,8 +11,9 @@ timing through `this.ctx.words` and `this.ctx.audio` (and `f.a`, `f.beat`), neve
 `--help`. The same exist as MCP tools (`narrate`, `align_recording`, `analyze_song`, `mix_audio`, `subtitles`,
 `assets`, and `video_start` with `mix`).
 
-Nothing leaves the machine unless a hosted provider's key is in the environment: `ELEVENLABS_API_KEY`,
-`FISH_API_KEY`, `OPENAI_API_KEY`. Local models run through MLX on Apple Silicon and PyTorch on the CPU elsewhere
+Nothing leaves the machine unless a hosted provider's key is in the environment (`ELEVENLABS_API_KEY`,
+`FISH_API_KEY`, `OPENAI_API_KEY`) or given for one run as a file: `--key-file <file>` on `reel narrate` and
+`reel assets`, `key_file` on the MCP tools (the key is read at call time and never printed or stored). Local models run through MLX on Apple Silicon and PyTorch on the CPU elsewhere
 (slower: on Linux allow a minute for a short narration or a song), and download once (Kokoro ~350 MB, the forced
 aligner ~1.2 GB, the music models ~250 MB) into their normal caches.
 

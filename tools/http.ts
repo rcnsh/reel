@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+
 
 export interface HttpEnv {
   env: Record<string, string | undefined>;
@@ -39,4 +41,13 @@ export function retryAfter(h: string | null, now = Date.now()): number | undefin
   if (!h) return undefined;
   const ms = /^\s*\d+(\.\d+)?\s*$/.test(h) ? Number(h) * 1000 : Date.parse(h) - now;
   return Number.isFinite(ms) ? Math.max(0, ms) : undefined;
+}
+
+export function readKey(file: string): string {
+  let raw: string;
+  try { raw = readFileSync(file, 'utf8'); } catch (e) { throw new Error(`key file ${file}: cannot be read (${(e as NodeJS.ErrnoException).code ?? 'unreadable'})`); }
+  const key = raw.trim();
+  if (!key) throw new Error(`key file ${file}: the file is empty`);
+  if (/\s/.test(key)) throw new Error(`key file ${file}: expected the key alone, on one line`);
+  return key;
 }

@@ -11,6 +11,7 @@ import { fish, request as fishRequest } from '../tools/voices/fish';
 import { voiceOf, type Speech } from '../tools/voices';
 import { fetchRetry, retryAfter } from '../tools/http';
 import { narrate } from '../tools/narrate';
+import { fakeSpeech } from './fixtures/fake-speech';
 import { fixture, removeTempDirs, tempDir } from './helpers';
 
 afterAll(removeTempDirs);
@@ -215,22 +216,6 @@ describe('hosted requests retry', () => {
 describe('narrate: the plate cache with a hosted voice', () => {
   const voiced: string[] = [];
   let failOn = -1, throttleOnce = false;
-  const speech = (text: string) => {
-    const SR = 24000, words = text.split(' '), chars: string[] = [], starts: number[] = [], ends: number[] = [];
-    const pcm = new Int16Array(Math.round((0.1 + words.length * 0.35) * SR));
-    words.forEach((w, i) => {
-      const t0 = 0.1 + i * 0.35;
-      for (let n = Math.round(t0 * SR); n < Math.round((t0 + 0.25) * SR); n++) pcm[n] = Math.round(8000 * Math.sin((2 * Math.PI * 220 * n) / SR));
-      if (i) { chars.push(' '); starts.push(t0 - 0.1); ends.push(t0); }
-      [...w].forEach((c, j) => { chars.push(c); starts.push(t0 + (0.25 * j) / w.length); ends.push(t0 + (0.25 * (j + 1)) / w.length); });
-    });
-    const head = Buffer.alloc(44);
-    head.write('RIFF', 0); head.writeUInt32LE(36 + pcm.byteLength, 4); head.write('WAVEfmt ', 8); head.writeUInt32LE(16, 16);
-    head.writeUInt16LE(1, 20); head.writeUInt16LE(1, 22); head.writeUInt32LE(SR, 24); head.writeUInt32LE(SR * 2, 28); head.writeUInt16LE(2, 32); head.writeUInt16LE(16, 34);
-    head.write('data', 36); head.writeUInt32LE(pcm.byteLength, 40);
-    const audio = Buffer.concat([head, Buffer.from(pcm.buffer)]).toString('base64');
-    return JSON.stringify({ audio_base64: audio, alignment: { characters: chars, character_start_times_seconds: starts, character_end_times_seconds: ends } });
-  };
   const waits: number[] = [];
   const ctx = {
     env: { ELEVENLABS_API_KEY: 'k' },
@@ -240,7 +225,7 @@ describe('narrate: the plate cache with a hosted voice', () => {
       if (throttleOnce) { throttleOnce = false; return new Response('busy', { status: 429, headers: { 'retry-after': '1' } }); }
       if (voiced.length === failOn) return new Response('{"detail":"quota exceeded"}', { status: 401 });
       voiced.push(text);
-      return new Response(speech(text));
+      return new Response(fakeSpeech(text));
     }) as unknown as typeof fetch,
   };
   const project = () => {
@@ -299,6 +284,21 @@ describe('narrate: the plate cache with a hosted voice', () => {
     expect(await narrate(root, {}, ctx)).toContain('1 of 3 plates voiced');
     expect(voiced).toEqual(['Three four.']);
     expect(cached(root).length).toBe(6);
+  });
+
+  test('a key file gives the hosted voice its key for this run, over a missing variable; a local voice refuses one', async () => {
+    const root = project(), keyFile = path.join(tempDir('reel-key-'), 'el.key');
+    writeFileSync(keyFile, '  sk-from-file\n');
+    const keys: string[] = [];
+    const f = (async (url: string, init: RequestInit) => { keys.push((init.headers as Record<string, string>)['xi-api-key']!); return new Response(fakeSpeech(JSON.parse(String(init.body)).text)); }) as unknown as typeof fetch;
+    const env: Record<string, string | undefined> = {};
+    expect(await narrate(root, { 'key-file': keyFile }, { env, fetch: f })).toContain('3 of 3 plates voiced');
+    expect(keys).toEqual(['sk-from-file', 'sk-from-file', 'sk-from-file']);
+    expect(env).toEqual({});
+    await expect(narrate(root, { voice: 'kokoro', 'key-file': keyFile }, { env, fetch: f })).rejects.toThrow('runs locally and takes no key');
+    writeFileSync(keyFile, '\n');
+    await expect(narrate(root, { force: true, 'key-file': keyFile }, { env, fetch: f })).rejects.toThrow(`key file ${keyFile}: the file is empty`);
+    await expect(narrate(root, { force: true, 'key-file': `${keyFile}.nope` }, { env, fetch: f })).rejects.toThrow('cannot be read (ENOENT)');
   });
 
   test('a 429 is waited out and retried', async () => {

@@ -6,7 +6,8 @@ import { decode, normalize, trimSilence, writeAudio } from './audio-io';
 import { report, writeNarration, type PlateAudio } from './narration-files';
 import { parseScript, plateText, plateWords, type TimedWord } from './script';
 import { DEFAULTS, plateKey, resolveSettings } from './settings';
-import { SOURCES, voiceOf, type SynthRequest, type VoiceEnv } from './voices';
+import { readKey } from './http';
+import { SOURCES, sourceOf, voiceOf, type SynthRequest, type VoiceEnv } from './voices';
 import { loadConfig } from '../cli/server';
 
 export const NARRATE_HELP = `reel narrate [flags]: voice narration.txt and time every word
@@ -25,9 +26,11 @@ ${Object.values(SOURCES).map((s) => `      ${s.about}`).join('\n')}
   --tail 1.6              seconds after the last word
   --language English      the script's language, for the forced aligner
   --force                 voice every plate again
+  --key-file <file>       a file holding the hosted voice's API key, for this run (instead of its variable)
   --project <folder>      the project (default: the current folder)
 
-Hosted voices are opt-in: text leaves the machine only for elevenlabs (ELEVENLABS_API_KEY) or fish (FISH_API_KEY).
+Hosted voices are opt-in: text leaves the machine only for elevenlabs (ELEVENLABS_API_KEY) or fish (FISH_API_KEY),
+with the key in that variable or in --key-file.
 Their requests are retried on HTTP 429, 5xx and network errors (after Retry-After when sent), and each plate is
 cached as soon as it is voiced, so after a failure a re-run voices only the plates still missing.
 Kokoro and the forced aligner run locally (MLX on Apple Silicon, PyTorch on CPU elsewhere) and fetch their models on
@@ -38,7 +41,7 @@ const LOUDNESS = { integrated: -16, truePeak: -1.5 };
 if (import.meta.main) {
   let a;
   try {
-    a = parseArgs({ args: process.argv.slice(2), strict: true, allowPositionals: false, options: { voice: { type: 'string' }, speed: { type: 'string' }, model: { type: 'string' }, lead: { type: 'string' }, hold: { type: 'string' }, tail: { type: 'string' }, language: { type: 'string' }, force: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } } });
+    a = parseArgs({ args: process.argv.slice(2), strict: true, allowPositionals: false, options: { voice: { type: 'string' }, speed: { type: 'string' }, model: { type: 'string' }, lead: { type: 'string' }, hold: { type: 'string' }, tail: { type: 'string' }, language: { type: 'string' }, force: { type: 'boolean' }, 'key-file': { type: 'string' }, help: { type: 'boolean', short: 'h' } } });
   } catch (e) { console.error(`reel narrate: ${(e as Error).message} (reel narrate --help)`); process.exit(2); }
   if (a.values.help) { console.log(NARRATE_HELP); process.exit(0); }
   try {
@@ -52,7 +55,7 @@ export async function narrate(root: string, flags: Record<string, string | boole
   if (!existsSync(scriptFile)) throw new Error(`${scriptFile} is missing (plates: '# name' headers, each followed by its lines)`);
   const plates = parseScript(readFileSync(scriptFile, 'utf8'), scriptFile);
   const s = resolveSettings((await loadConfig(root)).narration, flags);
-  const voice = voiceOf(s.voice, ctx);
+  const voice = voiceOf(s.voice, withKeyFile(s.voice, flags['key-file'], ctx));
   const cache = path.join(root, 'audio/.narration'), work = path.join(cache, 'work');
   mkdirSync(work, { recursive: true });
 
@@ -108,3 +111,11 @@ export async function narrate(root: string, flags: Record<string, string | boole
   return `${report(r)}\n${todo.length} of ${plates.length} plate${plates.length === 1 ? '' : 's'} voiced (${voice.id}), ${retimed ? `${retimed} voiced before and timed now, ` : ''}${plates.length - todo.length - retimed} from the cache`;
 }
 
+
+function withKeyFile(spec: string, file: string | boolean | undefined, ctx?: VoiceEnv): VoiceEnv | undefined {
+  if (typeof file !== 'string') return ctx;
+  const { src } = sourceOf(spec);
+  if (!src.keyVar) throw new Error(`--key-file: the voice ${spec} runs locally and takes no key`);
+  const base = ctx ?? { env: process.env, fetch };
+  return { ...base, env: { ...base.env, [src.keyVar]: readKey(file) } };
+}

@@ -14,5 +14,6 @@ export type VoiceEnv = HttpEnv;
 export interface VoiceSource {
   about: string;
   hosted: boolean;
+  keyVar?: string;
   create(arg: string, ctx: VoiceEnv): Voice;
 }

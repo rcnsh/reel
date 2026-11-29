@@ -31,6 +31,7 @@ export function request(voiceId: string, r: SynthRequest): { url: string; body: 
 export const elevenlabs: VoiceSource = {
   about: 'elevenlabs:<voice-id> hosted (ELEVENLABS_API_KEY); word times from its character timestamps',
   hosted: true,
+  keyVar: 'ELEVENLABS_API_KEY',
   create(arg, ctx) {
     const { env } = ctx;
     if (!arg) throw new Error('elevenlabs needs a voice id: --voice elevenlabs:<voice-id> (the id from the ElevenLabs voice library)');

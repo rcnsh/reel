@@ -16,6 +16,7 @@ export function request(referenceId: string, r: SynthRequest): { headers: Record
 export const fish: VoiceSource = {
   about: 'fish:<voice-id>       hosted (FISH_API_KEY), a Fish Audio voice model id; words timed by the forced aligner',
   hosted: true,
+  keyVar: 'FISH_API_KEY',
   create(arg, ctx) {
     const { env } = ctx;
     if (!arg) throw new Error('fish needs a voice model id: --voice fish:<id> (from the voice\'s page on fish.audio)');

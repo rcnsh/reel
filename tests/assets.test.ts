@@ -3,9 +3,10 @@ import { $ } from 'bun';
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { assetKey, parseManifest, statusOf, type AssetEntry } from '../tools/asset-manifest';
-import { runAssets } from '../tools/assets';
+import { keyEnv, runAssets } from '../tools/assets';
 import { request as elRequest } from '../tools/providers/elevenlabs-sound';
-import { request as oaRequest, sizeFor } from '../tools/providers/openai-image';
+import { openaiImage, request as oaRequest, sizeFor } from '../tools/providers/openai-image';
+import { elevenlabsSound } from '../tools/providers/elevenlabs-sound';
 import { removeTempDirs, tempDir } from './helpers';
 
 afterAll(removeTempDirs);
@@ -69,5 +70,28 @@ describe('providers', () => {
     const rec = JSON.parse(readFileSync(path.join(root, 'data/generated-assets.json'), 'utf8'));
     expect(rec.ridge.model).toBe('gpt-image-1');
     expect((await runAssets(root, {}, { env: { OPENAI_API_KEY: 'k' }, fetch: none }))[0]!.status).toBe('generated');
+  });
+
+  test('a key file stands in for the provider\'s variable; with two providers due, each key is named', async () => {
+    const root = tempDir('reel-assets-key-'), dir = tempDir('reel-key-');
+    const oa = path.join(dir, 'oa.key'), el = path.join(dir, 'el.key');
+    writeFileSync(oa, 'sk-oa\n'); writeFileSync(el, ' sk-el ');
+    expect(keyEnv([oa], [openaiImage])).toEqual({ OPENAI_API_KEY: 'sk-oa' });
+    expect(keyEnv([oa], [])).toEqual({});
+    expect(keyEnv([`OPENAI_API_KEY=${oa}`, `ELEVENLABS_API_KEY=${el}`], [openaiImage, elevenlabsSound])).toEqual({ OPENAI_API_KEY: 'sk-oa', ELEVENLABS_API_KEY: 'sk-el' });
+    expect(keyEnv([`ELEVENLABS_API_KEY=${el}`, oa], [openaiImage, elevenlabsSound])).toEqual({ OPENAI_API_KEY: 'sk-oa', ELEVENLABS_API_KEY: 'sk-el' });
+    expect(() => keyEnv([oa], [openaiImage, elevenlabsSound])).toThrow('need OPENAI_API_KEY and ELEVENLABS_API_KEY; name each');
+    expect(() => keyEnv([oa, el], [openaiImage])).toThrow('one file without a name at most');
+    writeFileSync(path.join(root, 'assets.json'), JSON.stringify({ assets: [img] }));
+    const png = path.join(root, 'src.png');
+    await $`ffmpeg -nostdin -loglevel error -f lavfi -i color=c=red:s=64x32 -frames:v 1 ${png}`;
+    let auth = '';
+    const f = (async (_: string, init: RequestInit) => { auth = (init.headers as Record<string, string>).authorization!; return new Response(JSON.stringify({ data: [{ b64_json: readFileSync(png).toString('base64') }] })); }) as unknown as typeof fetch;
+    const env: Record<string, string | undefined> = {};
+    const rows = await runAssets(root, { keyFiles: [oa] }, { env, fetch: f });
+    expect(rows[0]!.status).toBe('generated');
+    expect(auth).toBe('Bearer sk-oa');
+    expect(env).toEqual({});
+    expect(JSON.stringify(rows)).not.toContain('sk-oa');
   });
 });
