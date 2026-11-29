@@ -72,7 +72,7 @@ export function videoArgs(a: Record<string, any>, proj: string): string[] {
 
 export function narrateArgs(a: Record<string, any>): string[] {
   return [
-    ...(['voice', 'speed', 'lead', 'hold', 'tail'] as const).flatMap((k) => (a[k] !== undefined ? [`--${k}`, String(a[k])] : [])), ...(a.force ? ['--force'] : []),
+    ...(['voice', 'speed', 'lead', 'hold', 'tail'] as const).flatMap((k) => (a[k] !== undefined ? [`--${k}`, String(a[k])] : [])), ...(a.force ? ['--force'] : []), ...(a.dry_run ? ['--dry-run'] : []),
     ...(a.key_file ? ['--key-file', path.resolve(a.key_file)] : []),
   ];
 }
@@ -231,11 +231,12 @@ export async function serveMcp() {
 
   server.registerTool('narrate', {
     title: 'Voice the narration',
-    description: "Voice the project's narration.txt (plates: '# name' headers and their lines) and time every word: writes audio/narration.flac, data/words.json and data/audio.json (one section per plate). Plates are cached as each is voiced, so after an edit, or a failure part-way, only changed or missing plates are voiced again. The voice comes from `narration` in reel.config.ts unless given: 'kokoro[:voice]' (local model, default kokoro:af_heart), 'say[:name]' (macOS scratch), 'elevenlabs:<voice-id>' or 'fish:<voice-id>' (hosted, with ELEVENLABS_API_KEY / FISH_API_KEY in the server's environment or the key in a `key_file`). The first local run downloads models (minutes).",
+    description: "Voice the project's narration.txt (plates: '# name' headers and their lines) and time every word: writes audio/narration.flac, data/words.json and data/audio.json (one section per plate). Plates are cached as each is voiced, so after an edit, or a failure part-way, only changed or missing plates are voiced again. The voice comes from `narration` in reel.config.ts unless given: 'kokoro[:voice]' (local model, default kokoro:af_heart), 'say[:name]' (macOS scratch), 'elevenlabs:<voice-id>' or 'fish:<voice-id>' (hosted, with ELEVENLABS_API_KEY / FISH_API_KEY in the server's environment or the key in a `key_file`); elevenlabs also sends each plate's neighbours as `previous_text`/`next_text`, for context. `dry_run` voices nothing and says what a run would cost: plates to voice and cached, the characters that would be sent, and the track's estimated length. A real run's summary ends with the characters sent. The first local run downloads models (minutes).",
     inputSchema: {
       project, voice: z.string().optional().describe("Voice, e.g. 'kokoro:bm_george', 'say:Daniel', 'elevenlabs:<voice-id>'."), speed: z.number().min(0.5).max(2).optional(),
       lead: z.number().min(0).optional().describe('Seconds before the first word (default 0.6).'), hold: z.number().min(0).optional().describe('Seconds at least between plates (default 0.85).'), tail: z.number().min(0).optional().describe('Seconds after the last word (default 1.6).'),
       force: z.boolean().optional().describe('Voice every plate again, ignoring the cache.'),
+      dry_run: z.boolean().optional().describe('Voice nothing and need no key: report the plates to voice and cached, the characters that would be sent for synthesis, and an estimated length of the track (from this project\'s cached plates, else assuming 14 characters per second).'),
       key_file: z.string().optional().describe("A file holding the hosted voice's API key, read for this call only, in place of the server's ELEVENLABS_API_KEY / FISH_API_KEY. The key is never returned or stored."),
     },
   }, (a) => guard(() => tool('narrate', a.project, narrateArgs(a), keysOf(a.key_file))));

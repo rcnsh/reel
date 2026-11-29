@@ -5,6 +5,7 @@ import type { VoiceSource } from './voice';
 export const say: VoiceSource = {
   about: 'say[:<name>]          macOS scratch voice (default Daniel); words timed by the forced aligner',
   hosted: false,
+  id: (arg) => `say:${arg || 'Daniel'}`,
   create(arg) {
     if (process.platform !== 'darwin') throw new Error('the say voice needs macOS: use kokoro or a hosted voice');
     const name = arg || 'Daniel';

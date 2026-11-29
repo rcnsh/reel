@@ -10,7 +10,7 @@ import { charsToWords, elevenlabs, request as elRequest } from '../tools/voices/
 import { fish, request as fishRequest } from '../tools/voices/fish';
 import { voiceOf, type Speech } from '../tools/voices';
 import { fetchRetry, retryAfter } from '../tools/http';
-import { narrate } from '../tools/narrate';
+import { ASSUMED_CPS, estimateTrack, narrate } from '../tools/narrate';
 import { fakeSpeech } from './fixtures/fake-speech';
 import { fixture, removeTempDirs, tempDir } from './helpers';
 
@@ -242,7 +242,7 @@ describe('narrate: the plate cache with a hosted voice', () => {
   test('voiced once; a re-run is all hits; an edited plate is voiced again and its old files removed', async () => {
     const root = project();
     reset();
-    expect(await narrate(root, {}, ctx)).toContain('3 of 3 plates voiced (elevenlabs:test), 0 from the cache');
+    expect(await narrate(root, {}, ctx)).toContain('3 of 3 plates voiced (elevenlabs:test), 0 from the cache, 28 characters sent');
     expect(voiced).toEqual(['One two.', 'Three four.', 'Five six.']);
     const first = cached(root);
     expect(first.map((f) => f.replace(/-[^.]+/, ''))).toEqual(['a.flac', 'a.json', 'b.flac', 'b.json', 'c.flac', 'c.json']);
@@ -301,6 +301,36 @@ describe('narrate: the plate cache with a hosted voice', () => {
     await expect(narrate(root, { force: true, 'key-file': `${keyFile}.nope` }, { env, fetch: f })).rejects.toThrow('cannot be read (ENOENT)');
   });
 
+  test('a dry run voices nothing and needs no key: plates to voice and cached, characters, and the estimated length', async () => {
+    const root = project();
+    const none = { env: {}, fetch: (async () => { throw new Error('a dry run may send nothing'); }) as unknown as typeof fetch };
+    const fresh = await narrate(root, { 'dry-run': true }, none);
+    expect(fresh).toContain('dry run, nothing voiced (elevenlabs:test): 3 of 3 plates to voice, 0 cached');
+    expect(fresh).toContain('28 characters would be sent for synthesis (plus 39 characters of the neighbouring plates sent as previous_text/next_text, for context)');
+    expect(fresh).toContain(`the track would last about ${(0.6 + 28 / ASSUMED_CPS + 2 * 0.85 + 1.6).toFixed(1)} s (assuming 14 characters per second`);
+    expect(existsSync(path.join(root, 'audio/.narration'))).toBe(false);
+    expect(existsSync(path.join(root, 'data/words.json'))).toBe(false);
+
+    reset();
+    await narrate(root, {}, ctx);
+    writeFileSync(path.join(root, 'narration.txt'), '# a\nOne two.\n# b\nThree four five six seven.\n# c\nFive six.\n');
+    const before = cached(root);
+    reset();
+    const edited = await narrate(root, { 'dry-run': true }, none);
+    expect(voiced).toEqual([]);
+    expect(cached(root)).toEqual(before);
+    expect(edited).toContain('1 of 3 plates to voice, 2 cached');
+    expect(edited).toContain('26 characters would be sent for synthesis (plus 17 characters');
+    expect(edited).toMatch(/at \d+\.\d characters per second, from this project's cached plates/);
+    const seconds = Number(/about ([\d.]+) s/.exec(edited)![1]);
+    const flac = (n: string) => before.find((f) => f.startsWith(`${n}-`) && f.endsWith('.flac'))!;
+    const durs = await Promise.all(['a', 'c'].map(async (n) => Number((await Bun.$`ffprobe -v error -show_entries format=duration -of csv=p=0 ${path.join(root, 'audio/.narration', flac(n))}`.text()).trim())));
+    const cps = (8 + 9) / (durs[0]! + durs[1]!);
+    expect(seconds).toBeCloseTo(0.6 + durs[0]! + 26 / cps + durs[1]! + 2 * 0.85 + 1.6, 1);
+    expect(await narrate(root, { 'dry-run': true, force: true }, none)).toContain('3 of 3 plates to voice, 0 cached');
+    expect(await narrate(root, { 'dry-run': true, voice: 'kokoro' }, none)).toContain('to a local voice: nothing leaves the machine');
+  });
+
   test('a 429 is waited out and retried', async () => {
     const root = project();
     reset(); throttleOnce = true;
@@ -308,4 +338,14 @@ describe('narrate: the plate cache with a hosted voice', () => {
     expect(voiced).toEqual(['One two.', 'Three four.', 'Five six.']);
     expect(waits).toEqual([1000]);
   });
+});
+
+test('the track estimate: cached plates give the rate; without any, 14 characters per second is assumed', () => {
+  const pauses = { lead: 0.5, hold: 1, tail: 2 };
+  expect(estimateTrack([{ chars: 28 }, { chars: 14 }], pauses)).toEqual({ seconds: 0.5 + 3 + 1 + 2, cps: 14, assumed: true });
+  const e = estimateTrack([{ chars: 20, seconds: 2 }, { chars: 30 }, { chars: 10, seconds: 1 }], pauses);
+  expect(e.assumed).toBe(false);
+  expect(e.cps).toBe(10);
+  expect(e.seconds).toBeCloseTo(0.5 + 2 + 3 + 1 + 2 * 1 + 2);
+  expect(estimateTrack([{ chars: 5 }], pauses).seconds).toBeCloseTo(0.5 + 5 / 14 + 2);
 });

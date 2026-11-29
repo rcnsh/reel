@@ -17,13 +17,17 @@ export const fish: VoiceSource = {
   about: 'fish:<voice-id>       hosted (FISH_API_KEY), a Fish Audio voice model id; words timed by the forced aligner',
   hosted: true,
   keyVar: 'FISH_API_KEY',
+  id(arg) {
+    if (!arg) throw new Error('fish needs a voice model id: --voice fish:<id> (from the voice\'s page on fish.audio)');
+    return `fish:${arg}`;
+  },
   create(arg, ctx) {
     const { env } = ctx;
-    if (!arg) throw new Error('fish needs a voice model id: --voice fish:<id> (from the voice\'s page on fish.audio)');
+    const id = this.id(arg);
     const key = env.FISH_API_KEY;
     if (!key) throw new Error('FISH_API_KEY is not set: hosted voices are opt-in, so nothing is sent until it is (or use --voice kokoro)');
     return {
-      id: `fish:${arg}`,
+      id,
       async synth(reqs, work, each) {
         for (const [i, r] of reqs.entries()) {
           const q = request(arg, r);

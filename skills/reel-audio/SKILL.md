@@ -38,6 +38,10 @@ it; `//` lines are comments. `reel narrate` voices each plate as one passage and
 - With a hosted voice each plate is cached as soon as it arrives, and requests are retried on HTTP 429, 5xx and network errors
   (after the service's Retry-After when it sends one). After a failure (a spent quota, a rejected key) fix it and
   run `reel narrate` again: only the plates still missing are voiced.
+- `--dry-run` (MCP `dry_run`) voices nothing and needs no key: it counts the plates to voice and those cached, the
+  characters that would be sent for synthesis, and estimates the track's length (from this project's cached plates,
+  else at an assumed 14 characters per second). A real run's summary ends with the characters sent. ElevenLabs is
+  also sent each plate's neighbours as `previous_text`/`next_text`, for context.
 - Each plate is trimmed and brought to -16 LUFS; word edges are snapped to the pauses in the audio.
 - Writes `audio/narration.flac` (lossless), `data/words.json` (`lines[]` with `plate`, `text`, `start`, `end`,
   `words[]` of `{ w, start, end }`) and `data/audio.json` (the track, the length, one section per plate, a silent

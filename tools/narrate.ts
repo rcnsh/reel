@@ -2,12 +2,12 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, w
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { forcedAlign, refine } from './aligner';
-import { decode, normalize, trimSilence, writeAudio } from './audio-io';
+import { decode, durationOf, normalize, trimSilence, writeAudio } from './audio-io';
 import { report, writeNarration, type PlateAudio } from './narration-files';
 import { parseScript, plateText, plateWords, type TimedWord } from './script';
-import { DEFAULTS, plateKey, resolveSettings } from './settings';
+import { DEFAULTS, plateKey, resolveSettings, type Resolved } from './settings';
 import { readKey } from './http';
-import { SOURCES, sourceOf, voiceOf, type SynthRequest, type VoiceEnv } from './voices';
+import { SOURCES, sourceOf, voiceOf, type SynthRequest, type VoiceEnv, type VoiceSource } from './voices';
 import { loadConfig } from '../cli/server';
 
 export const NARRATE_HELP = `reel narrate [flags]: voice narration.txt and time every word
@@ -26,22 +26,27 @@ ${Object.values(SOURCES).map((s) => `      ${s.about}`).join('\n')}
   --tail 1.6              seconds after the last word
   --language English      the script's language, for the forced aligner
   --force                 voice every plate again
+  --dry-run               voice nothing: count the plates to voice and cached, the characters that would be sent,
+                          and estimate the track's length
   --key-file <file>       a file holding the hosted voice's API key, for this run (instead of its variable)
   --project <folder>      the project (default: the current folder)
 
 Hosted voices are opt-in: text leaves the machine only for elevenlabs (ELEVENLABS_API_KEY) or fish (FISH_API_KEY),
 with the key in that variable or in --key-file.
 Their requests are retried on HTTP 429, 5xx and network errors (after Retry-After when sent), and each plate is
-cached as soon as it is voiced, so after a failure a re-run voices only the plates still missing.
+cached as soon as it is voiced, so after a failure a re-run voices only the plates still missing. elevenlabs also
+sends the plates before and after each one as previous_text and next_text, for context. --dry-run shows what a run
+would voice, and needs no key.
 Kokoro and the forced aligner run locally (MLX on Apple Silicon, PyTorch on CPU elsewhere) and fetch their models on
 first use. The say voice is macOS only.`;
 
 const LOUDNESS = { integrated: -16, truePeak: -1.5 };
+export const ASSUMED_CPS = 14;
 
 if (import.meta.main) {
   let a;
   try {
-    a = parseArgs({ args: process.argv.slice(2), strict: true, allowPositionals: false, options: { voice: { type: 'string' }, speed: { type: 'string' }, model: { type: 'string' }, lead: { type: 'string' }, hold: { type: 'string' }, tail: { type: 'string' }, language: { type: 'string' }, force: { type: 'boolean' }, 'key-file': { type: 'string' }, help: { type: 'boolean', short: 'h' } } });
+    a = parseArgs({ args: process.argv.slice(2), strict: true, allowPositionals: false, options: { voice: { type: 'string' }, speed: { type: 'string' }, model: { type: 'string' }, lead: { type: 'string' }, hold: { type: 'string' }, tail: { type: 'string' }, language: { type: 'string' }, force: { type: 'boolean' }, 'dry-run': { type: 'boolean' }, 'key-file': { type: 'string' }, help: { type: 'boolean', short: 'h' } } });
   } catch (e) { console.error(`reel narrate: ${(e as Error).message} (reel narrate --help)`); process.exit(2); }
   if (a.values.help) { console.log(NARRATE_HELP); process.exit(0); }
   try {
@@ -55,12 +60,14 @@ export async function narrate(root: string, flags: Record<string, string | boole
   if (!existsSync(scriptFile)) throw new Error(`${scriptFile} is missing (plates: '# name' headers, each followed by its lines)`);
   const plates = parseScript(readFileSync(scriptFile, 'utf8'), scriptFile);
   const s = resolveSettings((await loadConfig(root)).narration, flags);
-  const voice = voiceOf(s.voice, withKeyFile(s.voice, flags['key-file'], ctx));
+  const { src, arg } = sourceOf(s.voice), voiceId = src.id(arg);
   const cache = path.join(root, 'audio/.narration'), work = path.join(cache, 'work');
-  mkdirSync(work, { recursive: true });
-
-  const keys = plates.map((p) => plateKey(voice.id, s, plateText(p)));
+  const keys = plates.map((p) => plateKey(voiceId, s, plateText(p)));
   const file = (k: number) => path.join(cache, `${plates[k]!.name}-${keys[k]}`);
+  if (flags['dry-run']) return dryRun(plates.map((p, k) => ({ text: plateText(p), audio: existsSync(`${file(k)}.flac`) ? `${file(k)}.flac` : undefined })), s, voiceId, !!flags.force, src);
+
+  const voice = voiceOf(s.voice, withKeyFile(s.voice, flags['key-file'], ctx));
+  mkdirSync(work, { recursive: true });
   const writeWords = (k: number, words: TimedWord[]) => {
     writeFileSync(`${file(k)}.part.json`, JSON.stringify(words));
     renameSync(`${file(k)}.part.json`, `${file(k)}.json`);
@@ -108,7 +115,31 @@ export async function narrate(root: string, flags: Record<string, string | boole
 
   const timed = voice.id.startsWith('kokoro') || voice.id.startsWith('elevenlabs') ? 'the voice\'s timestamps' : 'Qwen3-ForcedAligner';
   const r = await writeNarration(root, plates, parts as PlateAudio[], s, `voice ${voice.id}, speed ${s.speed}; word times from ${timed}, snapped to pauses`);
-  return `${report(r)}\n${todo.length} of ${plates.length} plate${plates.length === 1 ? '' : 's'} voiced (${voice.id}), ${retimed ? `${retimed} voiced before and timed now, ` : ''}${plates.length - todo.length - retimed} from the cache`;
+  const chars = todo.reduce((n, k) => n + plateText(plates[k]!).length, 0);
+  return `${report(r)}\n${todo.length} of ${plates.length} plate${plates.length === 1 ? '' : 's'} voiced (${voice.id}), ${retimed ? `${retimed} voiced before and timed now, ` : ''}${plates.length - todo.length - retimed} from the cache, ${chars} characters ${src.hosted ? 'sent' : 'voiced locally'}`;
+}
+
+
+export function estimateTrack(plates: { chars: number; seconds?: number }[], p: Pick<Resolved, 'lead' | 'hold' | 'tail'>) {
+  const known = plates.filter((x) => x.seconds !== undefined);
+  const knownChars = known.reduce((n, x) => n + x.chars, 0);
+  const cps = knownChars ? knownChars / known.reduce((n, x) => n + x.seconds!, 0) : ASSUMED_CPS;
+  const speech = plates.reduce((n, x) => n + (x.seconds ?? x.chars / cps), 0);
+  return { seconds: p.lead + speech + p.hold * Math.max(0, plates.length - 1) + p.tail, cps, assumed: !knownChars };
+}
+
+async function dryRun(plates: { text: string; audio?: string }[], s: Resolved, voiceId: string, force: boolean, src: VoiceSource) {
+  const sized = await Promise.all(plates.map(async (x) => ({ chars: x.text.length, seconds: x.audio ? await durationOf(x.audio) : undefined })));
+  const todo = plates.flatMap((x, k) => (force || !x.audio ? [k] : []));
+  const chars = todo.reduce((n, k) => n + plates[k]!.text.length, 0);
+  const ctxChars = src.context ? todo.reduce((n, k) => n + (plates[k - 1]?.text.length ?? 0) + (plates[k + 1]?.text.length ?? 0), 0) : 0;
+  const est = estimateTrack(sized, s);
+  const rate = est.assumed ? `assuming ${ASSUMED_CPS} characters per second: no plate of this project is cached for this voice` : `at ${est.cps.toFixed(1)} characters per second, from this project's cached plates`;
+  return [
+    `dry run, nothing voiced (${voiceId}): ${todo.length} of ${plates.length} plate${plates.length === 1 ? '' : 's'} to voice, ${plates.length - todo.length} cached`,
+    `${chars} characters would be sent for synthesis${src.hosted ? '' : ' (to a local voice: nothing leaves the machine)'}${ctxChars ? ` (plus ${ctxChars} characters of the neighbouring plates sent as previous_text/next_text, for context)` : ''}`,
+    `the track would last about ${est.seconds.toFixed(1)} s (${rate})`,
+  ].join('\n');
 }
 
 

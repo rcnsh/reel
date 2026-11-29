@@ -15,5 +15,7 @@ export interface VoiceSource {
   about: string;
   hosted: boolean;
   keyVar?: string;
+  context?: boolean;
+  id(arg: string): string;
   create(arg: string, ctx: VoiceEnv): Voice;
 }

@@ -6,11 +6,15 @@ import type { VoiceSource } from './voice';
 export const kokoro: VoiceSource = {
   about: 'kokoro[:<voice>]      local model, Kokoro-82M (default af_heart; am_michael, bf_emma, bm_george, …)',
   hosted: false,
-  create(arg) {
+  id(arg) {
     const voice = arg || 'af_heart';
     if (!/^[ab][fm]_[a-z]+$/.test(voice)) throw new Error(`kokoro:${voice}: expected an English Kokoro voice such as af_heart, am_michael, bf_emma or bm_george`);
+    return `kokoro:${voice}`;
+  },
+  create(arg) {
+    const id = this.id(arg), voice = id.slice('kokoro:'.length);
     return {
-      id: `kokoro:${voice}`,
+      id,
       async synth(reqs, work, each) {
         const items = reqs.map((r, i) => ({ text: r.text, speed: r.speed, out: path.join(work, `kokoro${i}.wav`) }));
         const jf = path.join(work, 'kokoro.json');

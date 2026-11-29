@@ -32,13 +32,18 @@ export const elevenlabs: VoiceSource = {
   about: 'elevenlabs:<voice-id> hosted (ELEVENLABS_API_KEY); word times from its character timestamps',
   hosted: true,
   keyVar: 'ELEVENLABS_API_KEY',
+  context: true,
+  id(arg) {
+    if (!arg) throw new Error('elevenlabs needs a voice id: --voice elevenlabs:<voice-id> (the id from the ElevenLabs voice library)');
+    return `elevenlabs:${arg}`;
+  },
   create(arg, ctx) {
     const { env } = ctx;
-    if (!arg) throw new Error('elevenlabs needs a voice id: --voice elevenlabs:<voice-id> (the id from the ElevenLabs voice library)');
+    const id = this.id(arg);
     const key = env.ELEVENLABS_API_KEY;
     if (!key) throw new Error('ELEVENLABS_API_KEY is not set: hosted voices are opt-in, so nothing is sent until it is (or use --voice kokoro)');
     return {
-      id: `elevenlabs:${arg}`,
+      id,
       async synth(reqs, work, each) {
         for (const [i, r] of reqs.entries()) {
           const q = request(arg, r);
