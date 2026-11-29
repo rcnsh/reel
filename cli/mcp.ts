@@ -54,6 +54,18 @@ function summary(r: Result, drop: string[] = ['previews']) {
   return o;
 }
 
+export function hoist(o: Record<string, unknown>, list: string, keys = ['clips', 'subFrames']): Record<string, unknown> {
+  const items = o[list];
+  if (!Array.isArray(items) || !items.length) return o;
+  const rows = items as Record<string, unknown>[], top: Record<string, unknown> = {};
+  for (const k of keys) {
+    const first = JSON.stringify(rows[0]![k]);
+    if (first !== undefined && rows.every((x) => JSON.stringify(x[k]) === first)) top[k] = rows[0]![k];
+  }
+  const { [list]: _, ...rest } = o;
+  return { ...rest, ...top, [list]: rows.map((x) => Object.fromEntries(Object.entries(x).filter(([k]) => !(k in top)))) };
+}
+
 async function guard(f: () => Promise<ToolResult>): Promise<ToolResult> {
   pending++;
   try { return await f(); } catch (e) { return { content: [text(String((e as Error)?.message ?? e))], isError: true }; } finally { pending--; }
@@ -131,19 +143,19 @@ export async function serveMcp() {
 
   server.registerTool('render_still', {
     title: 'Render stills',
-    description: 'Render frames at the given times and return them as images: the exact pixels the video export produces. Files are saved under the project\'s out/stills, named after the clips on screen and the time (never overwritten); their paths are in the text. Use `only` to render one clip in isolation, `size` to try another aspect ratio.',
+    description: 'Render frames at the given times and return them as images: the exact pixels the video export produces. Files are saved under the project\'s out/stills, named after the clips on screen and the time (never overwritten); their paths are in the text, and `frames` gives each one\'s t and file, with its clips and sub-frames (shown once at the top level when every frame has the same). Use `only` to render one clip in isolation, `size` to try another aspect ratio.',
     inputSchema: { ...page, times: z.array(z.number().min(0)).min(1).max(24).describe('Seconds into the video, e.g. [1.5, 3]. Look at a clip\'s first and last frame as well as its middle.'), ...imageOpts, max_images: z.number().int().min(0).max(MAX_IMAGES).optional().describe('How many of the stills to return inline (default 6; the rest are only saved).') },
     annotations: { readOnlyHint: false },
   }, (a) => guard(async () => {
     const max = a.max_images ?? 6;
     const r = await call(reqOf('still', a, { times: a.times, preview: a.full_size ? undefined : (a.max_size ?? PREVIEW) }));
     const imgs = a.full_size ? (r.files as string[] ?? []).slice(0, max).map((f) => fileImage(f, true)) : ((r.previews as string[]) ?? []).slice(0, max).map(image);
-    return { content: [text(summary(r)), ...imgs], isError: !r.ok };
+    return { content: [text(hoist(summary(r), 'frames')), ...imgs], isError: !r.ok };
   }));
 
   server.registerTool('contact_sheet', {
     title: 'Contact sheet',
-    description: 'One image of many frames in a grid, each labelled with its time and the clips on screen: an overview of a stretch of the video or the whole of it. Give from/to with n (evenly spaced), or times, or cuts=true for 4 frames around every cut (checks transitions).',
+    description: 'One image of many frames in a grid, each labelled with its time and the clips on screen: an overview of a stretch of the video or the whole of it. Give from/to with n (evenly spaced), or times, or cuts=true for 4 frames around every cut (checks transitions). `cells` gives each frame\'s t, with its clips and sub-frames (shown once at the top level when every cell has the same).',
     inputSchema: {
       ...page, from: z.number().min(0).optional().describe('Start (s), default 0.'), to: z.number().optional().describe('End (s), default the last frame.'), n: z.number().int().min(1).max(64).optional().describe('Frames between from and to (default 12).'),
       times: z.array(z.number().min(0)).max(64).optional().describe('Exact times instead of from/to/n.'), cuts: z.boolean().optional().describe('Frames around every cut instead.'), cols: z.number().int().min(1).max(12).optional().describe('Columns (default 4).'), ...imageOpts,
@@ -151,12 +163,12 @@ export async function serveMcp() {
   }, (a) => guard(async () => {
     const r = await call(reqOf('sheet', a, { from: a.from, to: a.to, n: a.n, times: a.times, cuts: a.cuts, cols: a.cols ?? 4, preview: a.full_size ? undefined : (a.max_size ?? PREVIEW) }));
     const img = a.full_size && r.file ? [fileImage(r.file as string, true)] : ((r.previews as string[]) ?? []).map(image);
-    return { content: [text(summary(r)), ...img], isError: !r.ok };
+    return { content: [text(hoist(summary(r), 'cells')), ...img], isError: !r.ok };
   }));
 
   server.registerTool('motion_strip', {
     title: 'Motion strip',
-    description: 'Frames of a short time range side by side in one row, labelled with their times: judge an animation\'s motion, spacing and easing without a video. Either n frames evenly spaced from `from` to `to` (both included), or `frames` consecutive frames starting at `from`.',
+    description: 'Frames of a short time range side by side in one row, labelled with their times: judge an animation\'s motion, spacing and easing without a video. Either n frames evenly spaced from `from` to `to` (both included), or `frames` consecutive frames starting at `from`. `cells` is as in contact_sheet.',
     inputSchema: {
       ...page, from: z.number().min(0).describe('Start (s).'), to: z.number().optional().describe('End (s), with n.'), n: z.number().int().min(2).max(32).optional().describe('Evenly spaced frames (default 8).'),
       frames: z.number().int().min(2).max(32).optional().describe('Consecutive frames from `from` instead (1/fps apart).'), ...imageOpts,
@@ -164,7 +176,7 @@ export async function serveMcp() {
   }, (a) => guard(async () => {
     const r = await call(reqOf('strip', a, { from: a.from, to: a.to, n: a.n ?? 8, frames: a.frames, preview: a.full_size ? undefined : (a.max_size ?? PREVIEW) }));
     const img = a.full_size && r.file ? [fileImage(r.file as string, true)] : ((r.previews as string[]) ?? []).map(image);
-    return { content: [text(summary(r)), ...img], isError: !r.ok };
+    return { content: [text(hoist(summary(r), 'cells')), ...img], isError: !r.ok };
   }));
 
   server.registerTool('check_video', {

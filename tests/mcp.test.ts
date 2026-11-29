@@ -8,7 +8,7 @@ import { PNG } from 'pngjs';
 import { parseCommand } from '../cli/args';
 import { encodeOptsOf, formatOf, planOf } from '../cli/formats';
 import { cancelJob, listJobs, startJob } from '../cli/jobs';
-import { assetsArgs, narrateArgs, videoArgs } from '../cli/mcp';
+import { assetsArgs, hoist, narrateArgs, videoArgs } from '../cli/mcp';
 import { fixture, hasChrome, middleColor, OFF_FRAME, PROPS, reel, REEL, removeTempDirs, scratchCopy, tempDir } from './helpers';
 
 const demo = scratchCopy('demo'), layers = scratchCopy('layers'), wide = fixture('offframe', OFF_FRAME), props = fixture('props', PROPS);
@@ -154,6 +154,19 @@ test('a key_file reaches the hosted provider for that call only, and the key nev
   } finally { await c.close(); p.cleanup(); }
 }, 120_000);
 
+test('frame lists name clips and subFrames once when every frame shares them, and per frame when they differ', () => {
+  const same = { ok: true, file: '/s.png', cells: [{ t: 0, clips: ['video'], subFrames: 1 }, { t: 1, clips: ['video'], subFrames: 1 }] };
+  expect(hoist(same, 'cells')).toEqual({ ok: true, file: '/s.png', clips: ['video'], subFrames: 1, cells: [{ t: 0 }, { t: 1 }] });
+  const mixed = { files: ['/a.png', '/b.png'], frames: [{ t: 1, file: '/a.png', clips: ['hello'], subFrames: 3 }, { t: 5, file: '/b.png', clips: ['written'], subFrames: 3 }] };
+  expect(hoist(mixed, 'frames')).toEqual({ files: ['/a.png', '/b.png'], subFrames: 3, frames: [{ t: 1, file: '/a.png', clips: ['hello'] }, { t: 5, file: '/b.png', clips: ['written'] }] });
+  const apart = { cells: [{ t: 0, clips: ['a', 'b'], subFrames: 1 }, { t: 1, clips: ['a', 'b'], subFrames: 9 }] };
+  expect(hoist(apart, 'cells')).toEqual({ clips: ['a', 'b'], cells: [{ t: 0, subFrames: 1 }, { t: 1, subFrames: 9 }] });
+  const order = { cells: [{ t: 0, clips: ['a', 'b'], subFrames: 1 }, { t: 1, clips: ['b', 'a'], subFrames: 1 }] };
+  expect(hoist(order, 'cells')).toEqual({ subFrames: 1, cells: [{ t: 0, clips: ['a', 'b'] }, { t: 1, clips: ['b', 'a'] }] });
+  expect(hoist({ cells: [] }, 'cells')).toEqual({ cells: [] });
+  expect(hoist({ ok: false, errors: ['x'] }, 'frames')).toEqual({ ok: false, errors: ['x'] });
+});
+
 test.skipIf(!hasChrome)('project_info', async () => {
   const r = await call('project_info', { project: layers.dir });
   expect(r.isError).toBe(false);
@@ -185,6 +198,12 @@ test.skipIf(!hasChrome)('render_still returns downscaled images and the files on
     expect(Math.max(png.width, png.height)).toBe(1280);
   }
   expect(r.json.files.map((f: string) => f.split('/').pop())).toEqual(['hello_1.000s.png', 'written_5.000s.png']);
+  expect(r.json.subFrames).toBe(1);
+  expect(r.json.frames.map((f: Record<string, unknown>) => Object.keys(f).sort())).toEqual([['clips', 'file', 't'], ['clips', 'file', 't']]);
+  const sheet = await call('contact_sheet', { project: demo.dir, from: 1, to: 1.5, n: 3, max_size: 640 });
+  expect(sheet.isError).toBe(false);
+  expect(sheet.json).toMatchObject({ clips: ['hello'], subFrames: 1 });
+  expect(sheet.json.cells).toEqual([{ t: 1 }, { t: 1.25 }, { t: 1.5 }]);
   for (const f of r.json.files) expect(existsSync(f)).toBe(true);
 }, 120_000);
 
