@@ -106,7 +106,7 @@ One decision per file: what was decided and why, where the code alone would not 
 - [0087](0087-swiftshader-webgl-needs-the-unsafe-flag.md): SwiftShader renders launch Chrome with --enable-unsafe-swiftshader
 - [0088](0088-transparent-video-formats-carry-straight-alpha.md): Transparent video formats carry straight alpha
 - [0089](0089-video-job-processes-are-checked-by-start-time-and-group.md): Video jobs recognise their processes by start time and process group
-- [0090](0090-video-status-waits-at-most-50-s.md): video_status waits at most 50 s
+- [0090](0090-video-status-waits-at-most-600-s.md): video_status waits at most 600 s
 - [0091](0091-video-writes-subtitles-before-rendering.md): reel video --subtitles writes the subtitles before rendering
 - [0092](0092-warm-renderer-engine-version.md): The warm renderer's engine version covers protocol, patches and GL backend
 - [0093](0093-warm-renderer-http-has-no-timeouts.md): Warm renderer HTTP has no timeouts

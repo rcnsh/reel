@@ -89,6 +89,19 @@ function startVideo(a: Record<string, any>): JobView {
 }
 const jobOut = ({ started: _s, project: _p, ...v }: JobView) => v;
 
+type Extra = { _meta?: { progressToken?: string | number }; sendNotification: (n: { method: 'notifications/progress'; params: { progressToken: string | number; progress: number; message?: string } }) => Promise<void> };
+export function progressTo(extra: Extra, everyMs = 15_000) {
+  const token = extra._meta?.progressToken;
+  if (token === undefined) return undefined;
+  let n = 0, last = '', at = Date.now();
+  return (v: JobView) => {
+    const now = `${v.state} ${v.progress ? `${v.progress.frames}/${v.progress.total}` : ''}`.trim();
+    if (now === last && Date.now() - at < everyMs) return;
+    last = now; at = Date.now();
+    extra.sendNotification({ method: 'notifications/progress', params: { progressToken: token, progress: ++n, message: now } }).catch(() => {});
+  };
+}
+
 async function tool(name: string, proj: string, args: string[], secrets: string[] = []): Promise<ToolResult> {
   const r = await run(['bun', path.join(ENGINE, 'cli/reel.ts'), name, '--project', projectDir(proj), ...args], { quiet: true, nothrow: true });
   const out = r.text(), err = r.stderr, code = r.exitCode;
@@ -207,19 +220,21 @@ export async function serveMcp() {
 
   server.registerTool('video_status', {
     title: 'Video render status',
-    description: `The state of a video job (queued, running, done, failed, cancelled), its progress (frames written of total, fps, seconds left), the export ahead while queued and, once finished, the result (file, frames, errors). With wait_s it waits up to that many seconds (at most ${MAX_WAIT_S}) and returns as soon as the state changes or progress moves by a twentieth of the frames: call it again with wait_s until the job ends instead of polling in a loop. Without a job it lists the jobs on this machine, newest first (any server's, including ones started before this server did; finished ones are kept a week).`,
+    description: `The state of a video job (queued, running, done, failed, cancelled), its progress (frames written of total, fps, seconds left), the export ahead while queued and, once finished, the result (file, frames, errors). With wait_s it waits up to that many seconds (at most ${MAX_WAIT_S}) and returns as soon as the state changes or progress moves by a twentieth of the frames; with until 'done' as well, it returns only once the job has ended (done, failed or cancelled) or wait_s has passed, so one call can cover a whole export. Call it again with wait_s until the job ends instead of polling in a loop. A client that gives up on a long call sooner (its own request timeout) can pass a smaller wait_s; while waiting, the server sends progress notifications when the call carries a progress token. Without a job it lists the jobs on this machine, newest first (any server's, including ones started before this server did; finished ones are kept a week).`,
     inputSchema: {
       job: z.string().optional().describe('The id video_start returned; leave out to list the jobs.'),
       wait_s: z.number().min(0).max(MAX_WAIT_S).optional().describe(`Wait up to this many seconds (at most ${MAX_WAIT_S}) for a change before answering (default 0: at once).`),
+      until: z.literal('done').optional().describe("With wait_s: answer only when the job has ended or wait_s has passed, ignoring progress and queue changes."),
       project: project.optional().describe('With no job: list only this project\'s jobs.'),
     },
     annotations: { readOnlyHint: true },
   }, (a, extra) => guard(async () => {
     if (!a.job) {
-      if (a.wait_s) throw new UsageError('wait_s needs a job');
+      if (a.wait_s || a.until) throw new UsageError(`${a.wait_s ? 'wait_s' : 'until'} needs a job`);
       return { content: [text({ jobs: listJobs(a.project ? projectDir(a.project) : undefined).map((j) => ({ ...jobOut(j), project: j.project })) })] };
     }
-    const v = a.wait_s ? await waitJob(a.job, a.wait_s, extra.signal) : jobView(a.job);
+    if (a.until && !a.wait_s) throw new UsageError("until 'done' needs wait_s: how long to wait at most");
+    const v = a.wait_s ? await waitJob(a.job, a.wait_s, { untilDone: a.until === 'done', signal: extra.signal, onTick: progressTo(extra) }) : jobView(a.job);
     return { content: [text(jobOut(v))], isError: v.state === 'failed' };
   }));
 

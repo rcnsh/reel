@@ -70,6 +70,34 @@ test('waiting returns when progress moves, and at the timeout when nothing does'
   await cancelJob(slow.job);
 });
 
+test("until 'done' ignores progress and the queue, and returns when the job ends or the wait runs out", async () => {
+  const s = startJob(fake(20, 40, { queuedMs: 300 }), { project: '/p', out: '/x.mp4', wait: true });
+  const ticks: string[] = [];
+  const v = await waitJob(s.job, 20, { untilDone: true, onTick: (x) => ticks.push(x.state) });
+  expect(v.state).toBe('done');
+  expect(v.progress).toEqual({ frames: 20, total: 20, fps: 10, eta: 0 });
+  expect(v.result).toEqual({ ok: true, file: '/x.mp4', frames: 20 });
+  expect(ticks).toContain('queued');
+  expect(ticks).toContain('running');
+  const slow = startJob(['sleep', '30'], { project: '/p', out: '/x.mp4' });
+  const t0 = Date.now();
+  expect((await waitJob(slow.job, 0.6, { untilDone: true })).state).toBe('running');
+  expect(Date.now() - t0).toBeGreaterThanOrEqual(550);
+  await cancelJob(slow.job);
+});
+
+test('an aborted wait answers at once with a whole view', async () => {
+  const s = startJob(['sleep', '30'], { project: '/p', out: '/x.mp4' });
+  const ac = new AbortController();
+  setTimeout(() => ac.abort(), 300);
+  const t0 = Date.now();
+  const v = await waitJob(s.job, 120, { untilDone: true, signal: ac.signal, poll: 5000 });
+  expect(Date.now() - t0).toBeLessThan(1500);
+  expect(v.state).toBe('running');
+  expect(JSON.parse(JSON.stringify(v))).toMatchObject({ job: s.job, state: 'running', out: '/x.mp4' });
+  await cancelJob(s.job);
+});
+
 test('cancel stops the command and the job reads cancelled', async () => {
   const s = startJob(['sleep', '30'], { project: '/p', out: '/x.mp4' });
   const c = await cancelJob(s.job);

@@ -7,7 +7,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { PNG } from 'pngjs';
 import { parseCommand } from '../cli/args';
 import { encodeOptsOf, formatOf, planOf } from '../cli/formats';
-import { cancelJob, listJobs } from '../cli/jobs';
+import { cancelJob, listJobs, startJob } from '../cli/jobs';
 import { assetsArgs, narrateArgs, videoArgs } from '../cli/mcp';
 import { fixture, hasChrome, middleColor, OFF_FRAME, PROPS, reel, REEL, removeTempDirs, scratchCopy, tempDir } from './helpers';
 
@@ -219,6 +219,26 @@ test.skipIf(!hasChrome)('a video job outlives the server that started it: a new 
   expect(st.json.result.frames).toBe(15);
   expect(existsSync(out)).toBe(true);
 }, 240_000);
+
+test("video_status with until 'done' answers once, when the job ends, with progress notifications on the way", async () => {
+  const was = process.env.REEL_EXPORTS_DIR;
+  process.env.REEL_EXPORTS_DIR = exportsDir;
+  let job: string;
+  try {
+    job = startJob(['bun', '-e', 'for (let i = 1; i <= 30; i++) { await Bun.sleep(60); console.error(JSON.stringify({ frames: i, total: 30, fps: 10, eta: 0 })); } console.log(JSON.stringify({ ok: true, file: "/x.mp4", frames: 30 }));'], { project: '/p', out: '/x.mp4' }).job;
+  } finally { if (was === undefined) delete process.env.REEL_EXPORTS_DIR; else process.env.REEL_EXPORTS_DIR = was; }
+  const notes: number[] = [];
+  const r = await client.callTool({ name: 'video_status', arguments: { job, wait_s: 60, until: 'done' } }, undefined, { timeout: 70_000, onprogress: (p) => { notes.push(p.progress); } });
+  const v = JSON.parse((r.content as Block[])[0]!.text!);
+  expect(v.state).toBe('done');
+  expect(v.progress.frames).toBe(30);
+  expect(v.result.frames).toBe(30);
+  expect(notes.length).toBeGreaterThan(1);
+  expect(notes).toEqual([...notes].sort((a, b) => a - b));
+  const bad = await client.callTool({ name: 'video_status', arguments: { job, until: 'done' } });
+  expect(bad.isError).toBe(true);
+  expect((bad.content as Block[])[0]!.text).toMatch(/until 'done' needs wait_s/);
+}, 30_000);
 
 test('video_status refuses wait_s without a job, and names a job it does not know', async () => {
   const r = await client.callTool({ name: 'video_status', arguments: { wait_s: 5 } });

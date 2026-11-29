@@ -157,18 +157,35 @@ export async function cancelJob(id: string, timeoutMs = 15_000): Promise<JobView
   return jobView(id);
 }
 
-export const MAX_WAIT_S = 50;
+export const MAX_WAIT_S = 600;
 
-export async function waitJob(id: string, seconds: number, signal?: AbortSignal, poll = 250): Promise<JobView> {
+export interface WaitOptions { untilDone?: boolean; signal?: AbortSignal; poll?: number; onTick?: (v: JobView) => void }
+
+const ended = (v: JobView) => v.state !== 'queued' && v.state !== 'running';
+
+export async function waitJob(id: string, seconds: number, o: WaitOptions = {}): Promise<JobView> {
+  const { signal, poll = 250 } = o;
   const first = jobView(id), until = Date.now() + Math.min(seconds, MAX_WAIT_S) * 1000;
   const step = first.progress ? Math.max(1, Math.ceil(first.progress.total / 20)) : 1;
   let v = first;
   while (Date.now() < until && !signal?.aborted) {
-    if (v.state !== first.state || JSON.stringify(v.queue) !== JSON.stringify(first.queue)) break;
-    if (v.progress && (!first.progress || v.progress.frames - first.progress.frames >= step)) break;
-    if (v.state !== 'queued' && v.state !== 'running') break;
-    await Bun.sleep(Math.min(poll, Math.max(0, until - Date.now())));
+    if (ended(v)) break;
+    if (!o.untilDone) {
+      if (v.state !== first.state || JSON.stringify(v.queue) !== JSON.stringify(first.queue)) break;
+      if (v.progress && (!first.progress || v.progress.frames - first.progress.frames >= step)) break;
+    }
+    await pause(Math.min(poll, Math.max(0, until - Date.now())), signal);
     v = jobView(id);
+    o.onTick?.(v);
   }
   return v;
+}
+
+function pause(ms: number, signal?: AbortSignal) {
+  return new Promise<void>((resolve) => {
+    if (signal?.aborted) return resolve();
+    const done = () => { clearTimeout(t); signal?.removeEventListener('abort', done); resolve(); };
+    const t = setTimeout(done, ms);
+    signal?.addEventListener('abort', done, { once: true });
+  });
 }
