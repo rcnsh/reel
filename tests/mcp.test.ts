@@ -136,7 +136,7 @@ test('a key_file reaches the hosted provider for that call only, and the key nev
     writeFileSync(path.join(p.dir, 'key.txt'), `${key}\n`);
     const n = await text('narrate', { project: p.dir, key_file: 'key.txt' });
     expect(n.isError).toBe(false);
-    expect(n.text).toContain('2 of 2 plates voiced (elevenlabs:test)');
+    expect(n.text).toContain('2 of 2 plates voiced (elevenlabs:test), 0 from the cache, 19 characters sent, plus 19 of the neighbouring plates');
     expect(calls().map((x) => x.key)).toEqual([key, key]);
     expect(calls().every((x) => x.url.includes('api.elevenlabs.io'))).toBe(true);
     expect(n.text).not.toContain(key);

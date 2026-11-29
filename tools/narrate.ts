@@ -115,8 +115,13 @@ export async function narrate(root: string, flags: Record<string, string | boole
 
   const timed = voice.id.startsWith('kokoro') || voice.id.startsWith('elevenlabs') ? 'the voice\'s timestamps' : 'Qwen3-ForcedAligner';
   const r = await writeNarration(root, plates, parts as PlateAudio[], s, `voice ${voice.id}, speed ${s.speed}; word times from ${timed}, snapped to pauses`);
-  const chars = todo.reduce((n, k) => n + plateText(plates[k]!).length, 0);
-  return `${report(r)}\n${todo.length} of ${plates.length} plate${plates.length === 1 ? '' : 's'} voiced (${voice.id}), ${retimed ? `${retimed} voiced before and timed now, ` : ''}${plates.length - todo.length - retimed} from the cache, ${chars} characters ${src.hosted ? 'sent' : 'voiced locally'}`;
+  const texts = plates.map(plateText), chars = todo.reduce((n, k) => n + texts[k]!.length, 0);
+  const ctxChars = src.context ? contextChars(texts, todo) : 0;
+  return `${report(r)}\n${todo.length} of ${plates.length} plate${plates.length === 1 ? '' : 's'} voiced (${voice.id}), ${retimed ? `${retimed} voiced before and timed now, ` : ''}${plates.length - todo.length - retimed} from the cache, ${chars} characters ${src.hosted ? 'sent' : 'voiced locally'}${ctxChars ? `, plus ${ctxChars} of the neighbouring plates as previous_text/next_text, for context` : ''}`;
+}
+
+function contextChars(texts: string[], todo: number[]) {
+  return todo.reduce((n, k) => n + (texts[k - 1]?.length ?? 0) + (texts[k + 1]?.length ?? 0), 0);
 }
 
 
@@ -132,7 +137,7 @@ async function dryRun(plates: { text: string; audio?: string }[], s: Resolved, v
   const sized = await Promise.all(plates.map(async (x) => ({ chars: x.text.length, seconds: x.audio ? await durationOf(x.audio) : undefined })));
   const todo = plates.flatMap((x, k) => (force || !x.audio ? [k] : []));
   const chars = todo.reduce((n, k) => n + plates[k]!.text.length, 0);
-  const ctxChars = src.context ? todo.reduce((n, k) => n + (plates[k - 1]?.text.length ?? 0) + (plates[k + 1]?.text.length ?? 0), 0) : 0;
+  const ctxChars = src.context ? contextChars(plates.map((x) => x.text), todo) : 0;
   const est = estimateTrack(sized, s);
   const rate = est.assumed ? `assuming ${ASSUMED_CPS} characters per second: no plate of this project is cached for this voice` : `at ${est.cps.toFixed(1)} characters per second, from this project's cached plates`;
   return [

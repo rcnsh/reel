@@ -242,7 +242,7 @@ describe('narrate: the plate cache with a hosted voice', () => {
   test('voiced once; a re-run is all hits; an edited plate is voiced again and its old files removed', async () => {
     const root = project();
     reset();
-    expect(await narrate(root, {}, ctx)).toContain('3 of 3 plates voiced (elevenlabs:test), 0 from the cache, 28 characters sent');
+    expect(await narrate(root, {}, ctx)).toContain('3 of 3 plates voiced (elevenlabs:test), 0 from the cache, 28 characters sent, plus 39 of the neighbouring plates as previous_text/next_text, for context');
     expect(voiced).toEqual(['One two.', 'Three four.', 'Five six.']);
     const first = cached(root);
     expect(first.map((f) => f.replace(/-[^.]+/, ''))).toEqual(['a.flac', 'a.json', 'b.flac', 'b.json', 'c.flac', 'c.json']);
@@ -254,7 +254,7 @@ describe('narrate: the plate cache with a hosted voice', () => {
 
     writeFileSync(path.join(root, 'narration.txt'), '# a\nOne two.\n# b\nThree five.\n# c\nFive six.\n');
     reset();
-    expect(await narrate(root, {}, ctx)).toContain('1 of 3 plates voiced');
+    expect(await narrate(root, {}, ctx)).toContain('1 of 3 plates voiced (elevenlabs:test), 2 from the cache, 11 characters sent, plus 17 of the neighbouring plates');
     expect(voiced).toEqual(['Three five.']);
     const now = cached(root);
     expect(now.length).toBe(6);
