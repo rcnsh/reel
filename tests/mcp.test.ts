@@ -94,9 +94,10 @@ test("video_start's options become reel video flags the CLI accepts; without out
 });
 
 test('narrate and assets take a key_file as a --key-file path; assets names each of two', () => {
-  expect(narrateArgs({ voice: 'elevenlabs:v', key_file: 'k.txt' })).toEqual(['--voice', 'elevenlabs:v', '--key-file', path.resolve('k.txt')]);
+  expect(narrateArgs({ project: '/p', voice: 'elevenlabs:v', key_file: 'k.txt' })).toEqual(['--voice', 'elevenlabs:v', '--key-file', '/p/k.txt']);
+  expect(narrateArgs({ project: '/p', key_file: '/abs/k.txt' })).toEqual(['--key-file', '/abs/k.txt']);
   expect(narrateArgs({ force: true, dry_run: true })).toEqual(['--force', '--dry-run']);
-  expect(assetsArgs({ key_file: '/a.key' })).toEqual(['--json', '--key-file', '/a.key']);
+  expect(assetsArgs({ project: '/p', key_file: 'a.key' })).toEqual(['--json', '--key-file', '/p/a.key']);
   expect(assetsArgs({ list: true, key_file: { OPENAI_API_KEY: '/o', ELEVENLABS_API_KEY: '/e' } })).toEqual(['--json', '--list', '--key-file', 'OPENAI_API_KEY=/o', '--key-file', 'ELEVENLABS_API_KEY=/e']);
 });
 
@@ -119,7 +120,7 @@ test('a key_file reaches the hosted provider for that call only, and the key nev
   const calls = () => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l) as { url: string; key: string }) : []);
   try {
     await connect(stubEnv);
-    const dry = await text('narrate', { project: p.dir, dry_run: true });
+    const dry = await text('narrate', { project: p.dir, dry_run: true, key_file: '/nonexistent/key' });
     expect(dry.isError).toBe(false);
     expect(dry.text).toContain('dry run, nothing voiced (elevenlabs:test): 2 of 2 plates to voice, 0 cached');
     expect(dry.text).toContain('assuming 14 characters per second');
@@ -129,7 +130,11 @@ test('a key_file reaches the hosted provider for that call only, and the key nev
     expect(without.text).toContain('ELEVENLABS_API_KEY is not set');
     expect(calls()).toEqual([]);
 
-    const n = await text('narrate', { project: p.dir, key_file: keyFile });
+    const listed = await text('assets', { project: p.dir, list: true, key_file: '/nonexistent/key' });
+    expect(listed.text).not.toContain('key file');
+    expect(JSON.parse(listed.text.slice(listed.text.indexOf('\n') + 1)).assets[0].status).toBe('missing');
+    writeFileSync(path.join(p.dir, 'key.txt'), `${key}\n`);
+    const n = await text('narrate', { project: p.dir, key_file: 'key.txt' });
     expect(n.isError).toBe(false);
     expect(n.text).toContain('2 of 2 plates voiced (elevenlabs:test)');
     expect(calls().map((x) => x.key)).toEqual([key, key]);

@@ -82,15 +82,17 @@ export function videoArgs(a: Record<string, any>, proj: string): string[] {
   return args;
 }
 
+const keyPath = (a: Record<string, any>, f: string) => path.resolve(path.resolve(a.project ?? '.'), f);
+
 export function narrateArgs(a: Record<string, any>): string[] {
   return [
     ...(['voice', 'speed', 'lead', 'hold', 'tail'] as const).flatMap((k) => (a[k] !== undefined ? [`--${k}`, String(a[k])] : [])), ...(a.force ? ['--force'] : []), ...(a.dry_run ? ['--dry-run'] : []),
-    ...(a.key_file ? ['--key-file', path.resolve(a.key_file)] : []),
+    ...(a.key_file ? ['--key-file', keyPath(a, a.key_file)] : []),
   ];
 }
 
 export function assetsArgs(a: Record<string, any>): string[] {
-  const keys = typeof a.key_file === 'string' ? [path.resolve(a.key_file)] : Object.entries((a.key_file ?? {}) as Record<string, string>).map(([k, f]) => `${k}=${path.resolve(f)}`);
+  const keys = typeof a.key_file === 'string' ? [keyPath(a, a.key_file)] : Object.entries((a.key_file ?? {}) as Record<string, string>).map(([k, f]) => `${k}=${keyPath(a, f)}`);
   return ['--json', ...(a.list ? ['--list'] : []), ...(a.force ? ['--force'] : []), ...keys.flatMap((k) => ['--key-file', k])];
 }
 
@@ -121,7 +123,10 @@ async function tool(name: string, proj: string, args: string[], secrets: string[
   return { content: [text(`exit ${code}\n${body.slice(-6000)}`)], isError: code !== 0 };
 }
 
-const keysOf = (f: unknown): string[] => (typeof f === 'string' ? [readKey(path.resolve(f))] : f ? Object.values(f as Record<string, string>).map((x) => readKey(path.resolve(x))) : []);
+function keysOf(a: Record<string, any>): string[] {
+  const files = typeof a.key_file === 'string' ? [a.key_file] : Object.values((a.key_file ?? {}) as Record<string, string>);
+  return files.flatMap((f) => { try { return [readKey(keyPath(a, f))]; } catch { return []; } });
+}
 
 export async function serveMcp() {
   const server = new McpServer({ name: 'reel', version: '1.0.0' }, {
@@ -264,9 +269,9 @@ export async function serveMcp() {
       lead: z.number().min(0).optional().describe('Seconds before the first word (default 0.6).'), hold: z.number().min(0).optional().describe('Seconds at least between plates (default 0.85).'), tail: z.number().min(0).optional().describe('Seconds after the last word (default 1.6).'),
       force: z.boolean().optional().describe('Voice every plate again, ignoring the cache.'),
       dry_run: z.boolean().optional().describe('Voice nothing and need no key: report the plates to voice and cached, the characters that would be sent for synthesis, and an estimated length of the track (from this project\'s cached plates, else assuming 14 characters per second).'),
-      key_file: z.string().optional().describe("A file holding the hosted voice's API key, read for this call only, in place of the server's ELEVENLABS_API_KEY / FISH_API_KEY. The key is never returned or stored."),
+      key_file: z.string().optional().describe("A file holding the hosted voice's API key (a relative path is taken from the project folder), read for this call only and only when a plate is voiced, in place of the server's ELEVENLABS_API_KEY / FISH_API_KEY. The key is never returned or stored."),
     },
-  }, (a) => guard(() => tool('narrate', a.project, narrateArgs(a), keysOf(a.key_file))));
+  }, (a) => guard(() => tool('narrate', a.project, narrateArgs(a), keysOf(a))));
 
   server.registerTool('align_recording', {
     title: 'Align a recording',
@@ -301,9 +306,9 @@ export async function serveMcp() {
     description: "The images and sounds the project declares in assets.json ({ assets: [{ id, kind: 'image'|'sfx'|'music', prompt, size|duration, out }] }) and their state. Generates the missing ones when the provider's key is set (OPENAI_API_KEY for images, ELEVENLABS_API_KEY for sounds and music, in the server's environment or read from `key_file` for this call; only the prompt and size or duration are sent); otherwise returns each missing asset's prompt, size and path so a person can make it. isError while any is missing. Renders show a labelled placeholder for a missing image.",
     inputSchema: {
       project, list: z.boolean().optional().describe('Only list, generate nothing.'), force: z.boolean().optional().describe('Generate the generated ones again.'),
-      key_file: z.union([z.string(), z.strictObject({ OPENAI_API_KEY: z.string().optional(), ELEVENLABS_API_KEY: z.string().optional() })]).optional().describe("A file holding the provider's API key, read for this call only, in place of the server's variable; when the assets to generate need both providers, { OPENAI_API_KEY: <file>, ELEVENLABS_API_KEY: <file> }. Keys are never returned or stored."),
+      key_file: z.union([z.string(), z.strictObject({ OPENAI_API_KEY: z.string().optional(), ELEVENLABS_API_KEY: z.string().optional() })]).optional().describe("A file holding the provider's API key (a relative path is taken from the project folder), read for this call only and only when an asset is generated, in place of the server's variable; when the assets to generate need both providers, { OPENAI_API_KEY: <file>, ELEVENLABS_API_KEY: <file> }. Keys are never returned or stored."),
     },
-  }, (a) => guard(() => tool('assets', a.project, assetsArgs(a), keysOf(a.key_file))));
+  }, (a) => guard(() => tool('assets', a.project, assetsArgs(a), keysOf(a))));
 
   server.registerTool('review_notes', {
     title: 'Review notes',

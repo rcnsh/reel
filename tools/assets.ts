@@ -31,7 +31,7 @@ export async function runAssets(root: string, o: { list?: boolean; force?: boole
   const rows: AssetRow[] = entries.map((a) => ({ id: a.id, kind: a.kind, out: a.out, prompt: a.prompt, needs: describe(a), provider: `${providerFor(a.kind).id} (${providerFor(a.kind).keyVar})`, status: statusOf(a, existsSync(path.join(root, a.out)), record, key) }));
   if (!o.list) {
     const isDue = (r: AssetRow) => r.status === 'missing' || r.status === 'stale' || (o.force && r.status === 'generated');
-    const env = { ...ctx.env, ...keyEnv(o.keyFiles ?? [], entries.filter((_, i) => isDue(rows[i]!)).map((a) => providerFor(a.kind))) };
+    const env = { ...ctx.env, ...keyEnv(o.keyFiles ?? [], entries.filter((_, i) => isDue(rows[i]!)).map((a) => providerFor(a.kind)), ctx.env) };
     const work = mkdtempSync(path.join(tmpdir(), 'reel-assets-'));
     try {
       for (const [i, a] of entries.entries()) {
@@ -53,15 +53,17 @@ export async function runAssets(root: string, o: { list?: boolean; force?: boole
   return rows;
 }
 
-export function keyEnv(files: string[], need: AssetProvider[]): Record<string, string> {
-  const vars = new Set(PROVIDERS.map((p) => p.keyVar)), out: Record<string, string> = {}, bare: string[] = [];
+export function keyEnv(files: string[], need: AssetProvider[], env: Record<string, string | undefined> = {}): Record<string, string> {
+  const vars = new Set(PROVIDERS.map((p) => p.keyVar)), due = new Set(need.map((p) => p.keyVar)), named: Record<string, string> = {}, out: Record<string, string> = {}, bare: string[] = [];
   for (const f of files) {
     const m = /^([A-Z][A-Z0-9_]*)=(.+)$/s.exec(f);
-    if (m && vars.has(m[1]!)) out[m[1]!] = readKey(m[2]!);
+    if (m && vars.has(m[1]!)) named[m[1]!] = m[2]!;
     else bare.push(f);
   }
   if (bare.length > 1) throw new Error(`--key-file: one file without a name at most; name each key, --key-file ${[...vars].join('=<file> or ')}=<file>`);
-  const want = [...new Set(need.map((p) => p.keyVar))].filter((v) => !(v in out));
+  for (const [k, f] of Object.entries(named)) if (due.has(k)) out[k] = readKey(f);
+  let want = [...due].filter((v) => !(v in named));
+  if (want.length > 1) want = want.filter((v) => !env[v]);
   if (bare.length && want.length > 1) throw new Error(`--key-file ${bare[0]}: one key, but the assets to generate need ${want.join(' and ')}; name each, --key-file ${want[0]}=<file>`);
   if (bare.length && want.length) out[want[0]!] = readKey(bare[0]!);
   return out;

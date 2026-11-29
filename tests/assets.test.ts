@@ -81,6 +81,9 @@ describe('providers', () => {
     expect(keyEnv([`OPENAI_API_KEY=${oa}`, `ELEVENLABS_API_KEY=${el}`], [openaiImage, elevenlabsSound])).toEqual({ OPENAI_API_KEY: 'sk-oa', ELEVENLABS_API_KEY: 'sk-el' });
     expect(keyEnv([`ELEVENLABS_API_KEY=${el}`, oa], [openaiImage, elevenlabsSound])).toEqual({ OPENAI_API_KEY: 'sk-oa', ELEVENLABS_API_KEY: 'sk-el' });
     expect(() => keyEnv([oa], [openaiImage, elevenlabsSound])).toThrow('need OPENAI_API_KEY and ELEVENLABS_API_KEY; name each');
+    expect(keyEnv([oa], [openaiImage, elevenlabsSound], { ELEVENLABS_API_KEY: 'from-env' })).toEqual({ OPENAI_API_KEY: 'sk-oa' });
+    expect(keyEnv([oa], [openaiImage], { OPENAI_API_KEY: 'from-env' })).toEqual({ OPENAI_API_KEY: 'sk-oa' });
+    expect(keyEnv([`ELEVENLABS_API_KEY=${path.join(dir, 'missing.key')}`], [openaiImage])).toEqual({});
     expect(() => keyEnv([oa, el], [openaiImage])).toThrow('one file without a name at most');
     writeFileSync(path.join(root, 'assets.json'), JSON.stringify({ assets: [img] }));
     const png = path.join(root, 'src.png');
