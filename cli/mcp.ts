@@ -108,11 +108,11 @@ export function progressTo(extra: Extra, everyMs = 15_000) {
   const token = extra._meta?.progressToken;
   if (token === undefined) return undefined;
   let n = 0, last = '', at = Date.now();
-  return (v: JobView) => {
-    const now = `${v.state} ${v.progress ? `${v.progress.frames}/${v.progress.total}` : ''}`.trim();
-    if (now === last && Date.now() - at < everyMs) return;
-    last = now; at = Date.now();
-    extra.sendNotification({ method: 'notifications/progress', params: { progressToken: token, progress: ++n, message: now } }).catch(() => {});
+  return (v: JobView, now = Date.now()) => {
+    if (v.state === last && now - at < everyMs) return;
+    last = v.state; at = now;
+    const message = `${v.state}${v.progress ? ` ${v.progress.frames}/${v.progress.total}` : ''}`;
+    extra.sendNotification({ method: 'notifications/progress', params: { progressToken: token, progress: ++n, message } }).catch(() => {});
   };
 }
 
@@ -237,7 +237,7 @@ export async function serveMcp() {
 
   server.registerTool('video_status', {
     title: 'Video render status',
-    description: `The state of a video job (queued, running, done, failed, cancelled), its progress (frames written of total, fps, seconds left), the export ahead while queued and, once finished, the result (file, frames, errors). With wait_s it waits up to that many seconds (at most ${MAX_WAIT_S}) and returns as soon as the state changes or progress moves by a twentieth of the frames; with until 'done' as well, it returns only once the job has ended (done, failed or cancelled) or wait_s has passed, so one call can cover a whole export. Call it again with wait_s until the job ends instead of polling in a loop. A client that gives up on a long call sooner (its own request timeout) can pass a smaller wait_s; while waiting, the server sends progress notifications when the call carries a progress token. Without a job it lists the jobs on this machine, newest first (any server's, including ones started before this server did; finished ones are kept a week).`,
+    description: `The state of a video job (queued, running, done, failed, cancelled), its progress (frames written of total, fps, seconds left), the export ahead while queued and, once finished, the result (file, frames, errors). With wait_s it waits up to that many seconds (at most ${MAX_WAIT_S}) and returns as soon as the state changes or progress moves by a twentieth of the frames; with until 'done' as well, it returns only once the job has ended (done, failed or cancelled) or wait_s has passed, so one call can cover a whole export. Call it again with wait_s until the job ends instead of polling in a loop. A client that gives up on a long call sooner (its own request timeout) can pass a smaller wait_s; while waiting, the server sends a progress notification on each change of state and every 15 s when the call carries a progress token. Without a job it lists the jobs on this machine, newest first (any server's, including ones started before this server did; finished ones are kept a week).`,
     inputSchema: {
       job: z.string().optional().describe('The id video_start returned; leave out to list the jobs.'),
       wait_s: z.number().min(0).max(MAX_WAIT_S).optional().describe(`Wait up to this many seconds (at most ${MAX_WAIT_S}) for a change before answering (default 0: at once).`),

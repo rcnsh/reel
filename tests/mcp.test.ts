@@ -8,7 +8,7 @@ import { PNG } from 'pngjs';
 import { parseCommand } from '../cli/args';
 import { encodeOptsOf, formatOf, planOf } from '../cli/formats';
 import { cancelJob, listJobs, startJob } from '../cli/jobs';
-import { assetsArgs, hoist, narrateArgs, videoArgs } from '../cli/mcp';
+import { assetsArgs, hoist, narrateArgs, progressTo, videoArgs } from '../cli/mcp';
 import { fixture, hasChrome, middleColor, OFF_FRAME, PROPS, reel, REEL, removeTempDirs, scratchCopy, tempDir } from './helpers';
 
 const demo = scratchCopy('demo'), layers = scratchCopy('layers'), wide = fixture('offframe', OFF_FRAME), props = fixture('props', PROPS);
@@ -243,6 +243,19 @@ test.skipIf(!hasChrome)('a video job outlives the server that started it: a new 
   expect(st.json.result.frames).toBe(15);
   expect(existsSync(out)).toBe(true);
 }, 240_000);
+
+test('progress notifications go out on a change of state and at most every 15 s between', () => {
+  const sent: { progressToken: string | number; progress: number; message?: string }[] = [];
+  const tick = progressTo({ _meta: { progressToken: 't' }, sendNotification: async (x) => { sent.push(x.params); } })!;
+  const view = (state: 'queued' | 'running' | 'done', frames: number) => ({ job: 'video-x', state, project: '/p', out: '/x', started: 0, seconds: 0, progress: { frames, total: 100, fps: 1, eta: 0 } });
+  tick(view('queued', 0), 0);
+  for (let i = 1; i <= 40; i++) tick(view('running', i), i * 250);
+  tick(view('running', 61), 15_250);
+  tick(view('running', 62), 15_500);
+  tick(view('done', 100), 15_750);
+  expect(sent).toEqual([{ progressToken: 't', progress: 1, message: 'queued 0/100' }, { progressToken: 't', progress: 2, message: 'running 1/100' }, { progressToken: 't', progress: 3, message: 'running 61/100' }, { progressToken: 't', progress: 4, message: 'done 100/100' }]);
+  expect(progressTo({ sendNotification: async () => {} })).toBeUndefined();
+});
 
 test("video_status with until 'done' answers once, when the job ends, with progress notifications on the way", async () => {
   const was = process.env.REEL_EXPORTS_DIR;
